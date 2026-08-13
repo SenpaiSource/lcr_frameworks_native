@@ -159,6 +159,7 @@ void TransactionState::merge(TransactionState&& other,
            mMergedTransactionIds.size() > 0) {
         mMergedTransactionIds.pop_back();
     }
+    mMergedTransactionIds.reserve(MAX_MERGE_HISTORY_LENGTH + 1);
     if (other.mMergedTransactionIds.size() == MAX_MERGE_HISTORY_LENGTH) {
         mMergedTransactionIds.insert(mMergedTransactionIds.begin(),
                                      other.mMergedTransactionIds.begin(),
@@ -169,17 +170,17 @@ void TransactionState::merge(TransactionState&& other,
                                      other.mMergedTransactionIds.end());
     }
 
-    for (auto& cacheId : other.mUncacheBuffers) {
-        mUncacheBuffers.emplace_back(std::move(cacheId));
-    }
+    mUncacheBuffers.insert(mUncacheBuffers.end(),
+                           std::make_move_iterator(other.mUncacheBuffers.begin()),
+                           std::make_move_iterator(other.mUncacheBuffers.end()));
 
     mergeFrameTimelineInfo(other.mFrameTimelineInfo);
 
     mInputWindowCommands.merge(other.mInputWindowCommands);
 
-    for (gui::EarlyWakeupInfo& op : other.mEarlyWakeupInfos) {
-        mEarlyWakeupInfos.emplace_back(std::move(op));
-    }
+    mEarlyWakeupInfos.insert(mEarlyWakeupInfos.end(),
+                             std::make_move_iterator(other.mEarlyWakeupInfos.begin()),
+                             std::make_move_iterator(other.mEarlyWakeupInfos.end()));
 
     for (auto& otherState : other.mComposerStates) {
         if (auto it = std::find_if(mComposerStates.begin(), mComposerStates.end(),
