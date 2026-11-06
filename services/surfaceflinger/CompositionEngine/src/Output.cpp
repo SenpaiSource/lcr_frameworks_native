@@ -1173,6 +1173,11 @@ ui::Dataspace Output::getBestDataspace(ui::Dataspace* outHdrDataSpace,
                 }
                 break;
             default:
+                if ((static_cast<int32_t>(layer->getLayerFE().getCompositionState()->dataspace) &
+                     HAL_DATASPACE_STANDARD_MASK) == HAL_DATASPACE_STANDARD_DCI_P3 &&
+                    bestDataSpace != ui::Dataspace::DISPLAY_BT2020) {
+                    bestDataSpace = ui::Dataspace::DISPLAY_P3;
+                }
                 break;
         }
     }
@@ -1188,7 +1193,7 @@ compositionengine::Output::ColorProfile Output::pickColorProfile(
     }
 
     ui::Dataspace hdrDataSpace;
-    bool isHdrClientComposition = false;
+    [[maybe_unused]] bool isHdrClientComposition = false;
     ui::Dataspace bestDataSpace = getBestDataspace(&hdrDataSpace, &isHdrClientComposition);
 
     // QTI_BEGIN
@@ -1218,10 +1223,11 @@ compositionengine::Output::ColorProfile Output::pickColorProfile(
     // QTI_END
 
     // respect hdrDataSpace only when there is no legacy HDR support
+    // Do not let client composition of overlapping layers cancel HDR color mode
 // QTI_BEGIN: 2023-01-24: Display: sf: Add support for multiple displays
     bool isHdr = hdrDataSpace != ui::Dataspace::UNKNOWN &&
 // QTI_END: 2023-01-24: Display: sf: Add support for multiple displays
-            !mDisplayColorProfile->hasLegacyHdrSupport(hdrDataSpace) && !isHdrClientComposition;
+            !mDisplayColorProfile->hasLegacyHdrSupport(hdrDataSpace);
     if (isHdr) {
         bestDataSpace = hdrDataSpace;
     }
