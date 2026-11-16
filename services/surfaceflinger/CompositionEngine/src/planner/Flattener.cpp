@@ -365,7 +365,7 @@ bool Flattener::mergeWithCachedSets(const std::vector<const LayerState*>& layers
                 ++incomingLayerIter;
             }
             priorBlurLayer = currentLayerIter->getBlurLayer();
-        } else if (currentLayerIter->getLayerCount() > 1) {
+        } else if (currentLayerIter->getLayerCount() > 1 || currentLayerIter->hasRenderedBuffer()) {
             // Break the current layer into its constituent layers
             for (CachedSet& layer : currentLayerIter->decompose()) {
                 bool disableBlur =
