@@ -77,10 +77,16 @@ public:
         return true;
     }
 
+    virtual bool supportsScaledInput() const { return false; }
+
+    void setInputImageScale(float scale) { mInputImageScale = scale; }
+
 protected:
     virtual sk_sp<SkShader> makeBlurShader(const sk_sp<SkImage>& blurredImage,
                                            const SkMatrix& blurMatrix,
                                            const SkRect& blurRect) const;
+
+    float mInputImageScale = 1.0f;
 
 private:
     // To avoid downscaling artifacts, we interpolate the blurred fbo with the full composited

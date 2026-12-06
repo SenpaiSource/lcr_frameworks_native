@@ -196,6 +196,8 @@ private:
     std::shared_ptr<AutoBackendTexture::LocalRef> getOrCreateBackendTexture(
             const sp<GraphicBuffer>& buffer, bool isOutputBuffer) REQUIRES(mRenderingMutex);
     void initCanvas(SkCanvas* canvas, const DisplaySettings& display);
+    bool canDrawBackdropReduced(const LayerSettings& layer, const DisplaySettings& display,
+                                SkCanvas* dstCanvas);
     void drawShadow(SkCanvas* canvas, const SkRRect& casterRRect,
                     const ShadowSettings& shadowSettings);
     void drawLayersInternal(const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
@@ -260,6 +262,7 @@ private:
     BlurFilter* mBlurFilter = nullptr;
     // Offscreen layer for blurs below the max cross-fade radius, reused across frames.
     sk_sp<SkSurface> mCompositionLayerSurface;
+    sk_sp<SkSurface> mReducedBackdropSurface;
 
     // Object to capture commands send to Skia.
     std::unique_ptr<SkiaCapture> mCapture;

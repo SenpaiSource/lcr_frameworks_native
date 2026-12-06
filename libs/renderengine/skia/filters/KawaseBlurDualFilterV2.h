@@ -54,6 +54,8 @@ public:
                                           const uint32_t radius, const sk_sp<SkImage> blurInput,
                                           const SkRect& blurRect) const override;
 
+    bool supportsScaledInput() const override { return true; }
+
     bool areBuffersPreallocated(const SkiaGpuContext* context, ui::Size displaySize) const override;
     // Note: the buffer preallocation code path is never enabled for the unprotected context on
     // GaneshGL due to performance reasons (nuance around texture copying logic for wrapped AHBs).

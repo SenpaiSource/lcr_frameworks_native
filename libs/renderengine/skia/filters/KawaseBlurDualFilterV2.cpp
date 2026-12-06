@@ -286,12 +286,17 @@ sk_sp<SkImage> KawaseBlurDualFilterV2::generateTemporaryImage(SkiaGpuContext* co
         // For sampling Skia's API expects the inverse of what logically seems appropriate. In this
         // case one may expect Translate(blurRect.fLeft, blurRect.fTop) * Scale(kInverseInputScale)
         // but instead we must do the inverse.
-        SkMatrix blurMatrix = SkMatrix::Translate(-blurRect.fLeft, -blurRect.fTop);
+        SkMatrix blurMatrix = SkMatrix::Scale(1.0f / mInputImageScale, 1.0f / mInputImageScale);
+        blurMatrix.postTranslate(-blurRect.fLeft, -blurRect.fTop);
         blurMatrix.postScale(kInputScale, kInputScale);
+        SkIRect inputRect;
+        SkMatrix::Scale(mInputImageScale, mInputImageScale)
+                .mapRect(SkRect::Make(targetBlurRect))
+                .roundIn(&inputRect);
         const auto sourceShader =
                 input->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
                                   SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone));
-        blurInto(surfaces[0], imageInfos[0].dimensions(), std::move(sourceShader), targetBlurRect, blurMatrix,
+        blurInto(surfaces[0], imageInfos[0].dimensions(), std::move(sourceShader), inputRect, blurMatrix,
                  usesPreallocatedTextures,
                  0, // unused blur radius. The blur effect hardcodes the radius.
                  1.0f, mQuarterResDownSampleBlurEffect);
