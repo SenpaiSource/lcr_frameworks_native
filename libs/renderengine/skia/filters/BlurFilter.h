@@ -64,7 +64,11 @@ public:
     void drawBlurRegion(SkCanvas* canvas, const SkRRect& effectRegion,
                                 const uint32_t blurRadius, const float zoomScale,
                                 const float blurAlpha, const SkRect& blurRect,
-                                sk_sp<SkImage> blurredImage, sk_sp<SkImage> input);
+                                sk_sp<SkImage> blurredImage, sk_sp<SkImage> input,
+                                const float refraction = 0.0f,
+                                const float bevelWidth = 0.0f,
+                                const float chromatic = 0.0f,
+                                const float edgePower = 0.0f);
 
     float getMaxCrossFadeRadius() const;
 
@@ -85,6 +89,7 @@ private:
 
     // Optional blend used for crossfade only if mMaxCrossFadeRadius > 0
     const sk_sp<SkRuntimeEffect> mMixEffect;
+    const sk_sp<SkRuntimeEffect> mLiquidGlassEffect;
 };
 
 } // namespace skia

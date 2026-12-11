@@ -1019,7 +1019,9 @@ void SkiaRenderEngine::drawLayersInternal(
                 requiresCompositionLayer = true;
             }
             for (auto region : layer.blurRegions) {
-                if (region.blurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
+                if ((region.blurRadius > 0 &&
+                     region.blurRadius < mBlurFilter->getMaxCrossFadeRadius()) ||
+                    (region.alpha > 0.0f && region.hasLiquidGlass())) {
                     requiresCompositionLayer = true;
                 }
             }
@@ -1181,7 +1183,9 @@ void SkiaRenderEngine::drawLayersInternal(
                         requiresCrossFadeWithBlurInput = true;
                     }
                     for (auto region : layer.blurRegions) {
-                        if (region.blurRadius < mBlurFilter->getMaxCrossFadeRadius()) {
+                        if ((region.blurRadius > 0 &&
+                             region.blurRadius < mBlurFilter->getMaxCrossFadeRadius()) ||
+                            (region.alpha > 0.0f && region.hasLiquidGlass())) {
                             requiresCrossFadeWithBlurInput = true;
                         }
                     }
@@ -1222,7 +1226,8 @@ void SkiaRenderEngine::drawLayersInternal(
                     using BlurRegionList = ftl::SmallVector<BlurRegion, 4>;
                     ftl::SmallMap<uint32_t, BlurRegionList, 2> regionsPerRadius;
                     for (const BlurRegion& region : layer.blurRegions) {
-                        if (region.blurRadius > 0) {
+                        if (region.blurRadius > 0 ||
+                            (region.alpha > 0.0f && region.hasLiquidGlass())) {
                             const auto& [entry, _] = regionsPerRadius.try_emplace(region.blurRadius,
                                                                                   BlurRegionList());
                             entry->second.push_back(region);
@@ -1236,7 +1241,9 @@ void SkiaRenderEngine::drawLayersInternal(
                                 mBlurFilter->drawBlurRegion(canvas, getBlurRRect(region),
                                                             region.blurRadius, 1.0f, region.alpha,
                                                             blurRect, temporaryBlurredImage,
-                                                            blurInput);
+                                                            blurInput, region.refraction,
+                                                            region.bevelWidth, region.chromatic,
+                                                            region.edgePower);
                             };
 
                     // Reuse existing temporaryBlurredImage from background blur for any regions
@@ -1252,11 +1259,13 @@ void SkiaRenderEngine::drawLayersInternal(
 
                     // Draw remaining regions for each blur radius.
                     for (const auto& [radius, regions] : regionsPerRadius) {
-                        {
+                        if (radius > 0) {
                             SFTRACE_NAME("BlurRegion");
                             temporaryBlurredImage =
                                     mBlurFilter->generateTemporaryImage(context, display, radius,
                                                                         blurInput, blurRect);
+                        } else {
+                            temporaryBlurredImage = nullptr;
                         }
                         for (const BlurRegion& region : regions) {
                             drawRegion(temporaryBlurredImage, region);

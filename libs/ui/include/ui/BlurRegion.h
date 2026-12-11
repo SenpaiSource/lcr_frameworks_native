@@ -25,20 +25,26 @@
 namespace android {
 
 struct BlurRegion {
-    uint32_t blurRadius;
-    float cornerRadiusTLX;
-    float cornerRadiusTLY;
-    float cornerRadiusTRX;
-    float cornerRadiusTRY;
-    float cornerRadiusBLX;
-    float cornerRadiusBLY;
-    float cornerRadiusBRX;
-    float cornerRadiusBRY;
-    float alpha;
-    int left;
-    int top;
-    int right;
-    int bottom;
+    uint32_t blurRadius = 0;
+    float cornerRadiusTLX = 0.0f;
+    float cornerRadiusTLY = 0.0f;
+    float cornerRadiusTRX = 0.0f;
+    float cornerRadiusTRY = 0.0f;
+    float cornerRadiusBLX = 0.0f;
+    float cornerRadiusBLY = 0.0f;
+    float cornerRadiusBRX = 0.0f;
+    float cornerRadiusBRY = 0.0f;
+    float alpha = 0.0f;
+    int left = 0;
+    int top = 0;
+    int right = 0;
+    int bottom = 0;
+    float refraction = 0.0f;
+    float bevelWidth = 0.0f;
+    float chromatic = 0.0f;
+    float edgePower = 0.0f;
+
+    inline bool hasLiquidGlass() const { return refraction > 0.0f && bevelWidth > 0.0f; }
 
     inline bool operator==(const BlurRegion& other) const {
         return blurRadius == other.blurRadius && cornerRadiusTLX == other.cornerRadiusTLX &&
@@ -50,7 +56,9 @@ struct BlurRegion {
                 cornerRadiusBRX == other.cornerRadiusBRX &&
                 cornerRadiusBRY == other.cornerRadiusBRY && alpha == other.alpha &&
                 left == other.left && top == other.top && right == other.right &&
-                bottom == other.bottom;
+                bottom == other.bottom && refraction == other.refraction &&
+                bevelWidth == other.bevelWidth && chromatic == other.chromatic &&
+                edgePower == other.edgePower;
     }
 
     inline bool operator!=(const BlurRegion& other) const { return !(*this == other); }
@@ -81,6 +89,12 @@ static inline void PrintTo(const BlurRegion& blurRegion, ::std::ostream* os,
     *os << newline << ".top = " << blurRegion.top;
     *os << newline << ".right = " << blurRegion.right;
     *os << newline << ".bottom = " << blurRegion.bottom;
+    if (blurRegion.hasLiquidGlass()) {
+        *os << newline << ".refraction = " << blurRegion.refraction;
+        *os << newline << ".bevelWidth = " << blurRegion.bevelWidth;
+        *os << newline << ".chromatic = " << blurRegion.chromatic;
+        *os << newline << ".edgePower = " << blurRegion.edgePower;
+    }
     *os << IndentedNewline(currentIndent) << "}";
 }
 
@@ -104,7 +118,8 @@ struct hash<android::BlurRegion> {
                                     region.cornerRadiusTRY, region.cornerRadiusBLX,
                                     region.cornerRadiusBLY, region.cornerRadiusBRX,
                                     region.cornerRadiusBRY, region.alpha, region.left, region.top,
-                                    region.right, region.bottom);
+                                    region.right, region.bottom, region.refraction,
+                                    region.bevelWidth, region.chromatic, region.edgePower);
     }
 };
 } // namespace std
