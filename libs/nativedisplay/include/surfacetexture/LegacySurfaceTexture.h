@@ -287,6 +287,13 @@ public:
                                     LegacySurfaceTexture_createReleaseFence createFence,
                                     LegacySurfaceTexture_fenceWait fenceWait,
                                     void* fencePassThroughHandle, ARect* currentCrop);
+    sp<GraphicBuffer> dequeueBuffer(int* outSlotid, android_dataspace* outDataspace,
+                                    HdrMetadata* outHdrMetadata, float* outTransformMatrix,
+                                    uint32_t* outTransform, bool* outQueueEmpty,
+                                    LegacySurfaceTexture_createReleaseFence createFence,
+                                    LegacySurfaceTexture_fenceWait fenceWait,
+                                    void* fencePassThroughHandle, ARect* currentCrop,
+                                    bool* outNewContent);
 
     /**
      * takeConsumerOwnership attaches a SurfaceTexture that is currently in the
