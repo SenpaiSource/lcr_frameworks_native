@@ -65,6 +65,7 @@ class Hal {
     Hal(const Hal&) = delete;
     Hal& operator=(const Hal&) = delete;
 
+    bool OpenGameDriver();
     bool ShouldUnloadBuiltinDriver();
     void UnloadBuiltinDriver();
     bool InitDebugReportIndex();
@@ -238,8 +239,78 @@ int LoadUpdatedDriver(const hwvulkan_module_t** module) {
     return result;
 }
 
+bool HasPhysicalDevice(const hwvulkan_device_t& device) {
+    const VkApplicationInfo app_info = {
+        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+        .apiVersion = VK_API_VERSION_1_0,
+    };
+    const VkInstanceCreateInfo create_info = {
+        .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .pApplicationInfo = &app_info,
+    };
+    VkInstance instance = VK_NULL_HANDLE;
+    if (device.CreateInstance(&create_info, nullptr, &instance) != VK_SUCCESS)
+        return false;
+
+    auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+        device.GetInstanceProcAddr(instance, "vkEnumeratePhysicalDevices"));
+    auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(
+        device.GetInstanceProcAddr(instance, "vkDestroyInstance"));
+    uint32_t count = 0;
+    const bool found = enumerate &&
+                       enumerate(instance, &count, nullptr) == VK_SUCCESS &&
+                       count > 0;
+    if (destroy)
+        destroy(instance, nullptr);
+    return found;
+}
+
+bool Hal::OpenGameDriver() {
+    ATRACE_CALL();
+
+    auto ns = android::GraphicsEnv::getInstance().getGameDriverNamespace();
+    if (!ns)
+        return false;
+
+    const nsecs_t openTime = systemTime();
+    const hwvulkan_module_t* module = nullptr;
+    if (LoadDriver(ns, "game vulkan driver", &module) != 0)
+        return false;
+
+    hwvulkan_device_t* device = nullptr;
+    const int result =
+        module->common.methods->open(&module->common, HWVULKAN_DEVICE_0,
+                                     reinterpret_cast<hw_device_t**>(&device));
+    if (result != 0 || !device) {
+        ALOGE("failed to open game Vulkan driver: %s (%d)", strerror(-result),
+              result);
+        return false;
+    }
+
+    if (!HasPhysicalDevice(*device)) {
+        ALOGE("game Vulkan driver does not support this GPU");
+        if (device->common.close)
+            device->common.close(&device->common);
+        return false;
+    }
+
+    hal_.dev_ = device;
+    hal_.debug_report_index_ = -1;
+    hal_.InitDebugReportIndex();
+
+    android::GraphicsEnv::getInstance().setDriverToLoad(
+        android::GpuStatsInfo::Driver::VULKAN_UPDATED);
+    android::GraphicsEnv::getInstance().setDriverLoaded(
+        android::GpuStatsInfo::Api::API_VK, true, systemTime() - openTime);
+    ALOGI("Using game Vulkan driver");
+    return true;
+}
+
 bool Hal::Open() {
     ATRACE_CALL();
+
+    if (hal_.OpenGameDriver())
+        return true;
 
     const nsecs_t openTime = systemTime();
 

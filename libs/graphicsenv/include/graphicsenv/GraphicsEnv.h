@@ -65,6 +65,8 @@ public:
     // Get the updatable driver namespace.
     android_namespace_t* getDriverNamespace();
     std::string getDriverPath() const;
+    void setGameDriverPath(const std::string& path);
+    android_namespace_t* getGameDriverNamespace();
 
     /*
      * Apis for GpuStats
@@ -174,6 +176,8 @@ private:
     std::string mSphalLibraries;
     // Updatable driver namespace.
     android_namespace_t* mDriverNamespace = nullptr;
+    std::string mGameDriverPath;
+    android_namespace_t* mGameDriverNamespace = nullptr;
 
     /**
      * ANGLE variables.

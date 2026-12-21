@@ -346,6 +346,41 @@ std::string GraphicsEnv::getDriverPath() const {
     return mDriverPath;
 }
 
+void GraphicsEnv::setGameDriverPath(const std::string& path) {
+    std::lock_guard<std::mutex> lock(mNamespaceMutex);
+    if (!mGameDriverPath.empty()) {
+        return;
+    }
+    mGameDriverPath = path;
+}
+
+android_namespace_t* GraphicsEnv::getGameDriverNamespace() {
+    std::lock_guard<std::mutex> lock(mNamespaceMutex);
+
+    if (mGameDriverNamespace || mGameDriverPath.empty()) {
+        return mGameDriverNamespace;
+    }
+
+    auto vndkNamespace = android_get_exported_namespace(isVndkEnabled() ? "vndk" : "sphal");
+    if (!vndkNamespace) {
+        return nullptr;
+    }
+
+    auto gameDriverNamespace =
+            android_create_namespace("game vulkan driver", mGameDriverPath.c_str(),
+                                     mGameDriverPath.c_str(), ANDROID_NAMESPACE_TYPE_ISOLATED,
+                                     nullptr, nullptr);
+    if (!gameDriverNamespace) {
+        ALOGE("Failed to create game driver namespace[%s]", dlerror());
+        return nullptr;
+    }
+
+    if (linkDriverNamespaceLocked(gameDriverNamespace, vndkNamespace, "")) {
+        mGameDriverNamespace = gameDriverNamespace;
+    }
+    return mGameDriverNamespace;
+}
+
 /**
  * APIs for GpuStats
  */
