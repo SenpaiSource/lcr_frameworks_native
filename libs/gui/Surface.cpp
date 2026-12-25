@@ -35,6 +35,7 @@
 #include <mutex>
 #include <thread>
 #ifdef ENABLE_MTK_GED_KPI
+#include <atomic>
 #include <sys/ioctl.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -161,8 +162,9 @@ struct GED_BRIDGE_OUT_GPU_TIMESTAMP {
     int is_ged_kpi_enabled;
 };
 
-static int doMtkGedKpi = 1;
-static int ged_fd = -1;
+static std::atomic<int> doMtkGedKpi{1};
+static std::atomic<int> ged_fd{-1};
+static std::mutex sGedInitMutex;
 #endif
 
 Surface::ProducerDeathListenerProxy::ProducerDeathListenerProxy(
@@ -279,40 +281,39 @@ Surface::Surface(const sp<IGraphicBufferProducer>& bufferProducer, bool controll
 #endif // !defined(NO_BINDER)
 
     #ifdef ENABLE_MTK_GED_KPI
-    if (ged_fd == -1 && doMtkGedKpi == 1) {
-        ALOGE("Opening ged");
-        ged_fd = open("/proc/ged", O_RDONLY);
-        ALOGE("Opening ged ret = %d", ged_fd);
-        {
-        struct GED_BRIDGE_IN_GPU_TIMESTAMP in = {
-            .pid = 0,
-            //.ullWnd = (uint64_t)(intptr_t)this,
-                .ullWnd = 0,
-                .i32FrameID = 0,
-            .fence_fd = 0,
-            .isSF = 0,
-            .QedBuffer_length = 0,
-        };
-        struct GED_BRIDGE_OUT_GPU_TIMESTAMP out;
-        memset(&in, 0, sizeof(in));
-        GED_BRIDGE_PACKAGE package = {
-            .ui32FunctionID = GED_BRIDGE_IO_GPU_TIMESTAMP,
-            .i32Size = sizeof(GED_BRIDGE_PACKAGE),
-            .pvParamIn = &in,
-            .i32InBufferSize = sizeof(in),
-            .pvParamOut = &out,
-            .i32OutBufferSize = sizeof(out),
-        };
-        if (ged_fd >= 0) {
-            int ret = ioctl(ged_fd, GED_BRIDGE_IO_GPU_TIMESTAMP, &package);
-            ALOGE("First null timestamp ioctl returned %d %d %d", ret, out.eError, out.is_ged_kpi_enabled);
-            if (out.is_ged_kpi_enabled != 1) {
-                ALOGE("is_ged_kpi_enabled reported disabled");
-                doMtkGedKpi = 0;
+    if (ged_fd.load(std::memory_order_acquire) == -1 &&
+        doMtkGedKpi.load(std::memory_order_acquire) == 1) {
+        std::lock_guard<std::mutex> _gedLock(sGedInitMutex);
+        if (ged_fd.load(std::memory_order_relaxed) == -1 &&
+            doMtkGedKpi.load(std::memory_order_relaxed) == 1) {
+            ALOGE("Opening ged");
+            int fd = open("/proc/ged", O_RDONLY);
+            ALOGE("Opening ged ret = %d", fd);
+            if (fd >= 0) {
+                struct GED_BRIDGE_IN_GPU_TIMESTAMP in = {};
+                struct GED_BRIDGE_OUT_GPU_TIMESTAMP out = {};
+                GED_BRIDGE_PACKAGE package = {
+                    .ui32FunctionID = GED_BRIDGE_IO_GPU_TIMESTAMP,
+                    .i32Size = sizeof(GED_BRIDGE_PACKAGE),
+                    .pvParamIn = &in,
+                    .i32InBufferSize = sizeof(in),
+                    .pvParamOut = &out,
+                    .i32OutBufferSize = sizeof(out),
+                };
+                int ret = ioctl(fd, GED_BRIDGE_IO_GPU_TIMESTAMP, &package);
+                ALOGE("First null timestamp ioctl returned %d %d %d",
+                      ret, out.eError, out.is_ged_kpi_enabled);
+                if (ret != 0 || out.is_ged_kpi_enabled != 1) {
+                    ALOGE("is_ged_kpi_enabled reported disabled");
+                    close(fd);
+                    doMtkGedKpi.store(0, std::memory_order_release);
+                } else {
+                    ged_fd.store(fd, std::memory_order_release);
+                }
+            } else {
+                ALOGE("No /proc/ged");
+                doMtkGedKpi.store(0, std::memory_order_release);
             }
-        } else {
-            ALOGE("No /proc/ged");
-        }
         }
     }
     #endif
@@ -984,9 +985,17 @@ int Surface::dequeueBuffer(sp<GraphicBuffer>* buffer, int* fenceFd) {
     }
 
     #ifdef ENABLE_MTK_GED_KPI
-    if (mGraphicBufferProducer != nullptr && ged_fd >= 0) {
-        uint64_t uniqueId;
-        mGraphicBufferProducer->getUniqueId(&uniqueId);
+    const int currentGedFd = ged_fd.load(std::memory_order_acquire);
+    if (mGraphicBufferProducer != nullptr && gbuf != nullptr && currentGedFd >= 0 &&
+        doMtkGedKpi.load(std::memory_order_acquire) == 1) {
+        uint64_t uniqueId = 0;
+        {
+            std::scoped_lock _dl(mDebugMutex);
+            uniqueId = mId;
+        }
+        if (uniqueId == 0) {
+            mGraphicBufferProducer->getUniqueId(&uniqueId);
+        }
 
         const int32_t dupFenceFd = fence->isValid() ? fence->dup() : -1;
 
@@ -995,11 +1004,10 @@ int Surface::dequeueBuffer(sp<GraphicBuffer>* buffer, int* fenceFd) {
             .ullWnd = uniqueId,
             .i32FrameID = static_cast<int32_t>(reinterpret_cast<intptr_t>(gbuf->handle)) & 0x3fffffff,
             .fence_fd = dupFenceFd,
-            .isSF = mIsSurfaceFlinger ? 1 : 0,
             .QedBuffer_length = -2,
+            .isSF = mIsSurfaceFlinger ? 1 : 0,
         };
-        struct GED_BRIDGE_OUT_GPU_TIMESTAMP out;
-        memset(&out, 0, sizeof(out));
+        struct GED_BRIDGE_OUT_GPU_TIMESTAMP out = {};
         GED_BRIDGE_PACKAGE package = {
             .ui32FunctionID = GED_BRIDGE_IO_GPU_TIMESTAMP,
             .i32Size = sizeof(GED_BRIDGE_PACKAGE),
@@ -1009,10 +1017,12 @@ int Surface::dequeueBuffer(sp<GraphicBuffer>* buffer, int* fenceFd) {
             .i32OutBufferSize = sizeof(out),
         };
 
-        int ret = ioctl(ged_fd, GED_BRIDGE_IO_GPU_TIMESTAMP, &package);
+        int ret = ioctl(currentGedFd, GED_BRIDGE_IO_GPU_TIMESTAMP, &package);
         ALOGV("GPU timestamp ioctl returned %d %d %d %d", ret, out.eError, out.is_ged_kpi_enabled, in.i32FrameID);
 
-        close(dupFenceFd);
+        if (dupFenceFd >= 0) {
+            close(dupFenceFd);
+        }
     }
     #endif
 
@@ -1677,59 +1687,71 @@ void Surface::onBufferQueuedLocked(int slot, const sp<Fence>& fence,
 
     mQueueBufferCondition.broadcast();
     #ifdef ENABLE_MTK_GED_KPI
-    if (mGraphicBufferProducer != nullptr && ged_fd >= 0) {
+    const int currentGedFd = ged_fd.load(std::memory_order_acquire);
+    if (mGraphicBufferProducer != nullptr && currentGedFd >= 0 &&
+        doMtkGedKpi.load(std::memory_order_acquire) == 1) {
         sp<GraphicBuffer>& gbuf(mSlots[slot].buffer);
-        uint64_t uniqueId;
-        mGraphicBufferProducer->getUniqueId(&uniqueId);
+        if (gbuf != nullptr) {
+            uint64_t uniqueId = 0;
+            {
+                std::scoped_lock _dl(mDebugMutex);
+                uniqueId = mId;
+            }
+            if (uniqueId == 0) {
+                mGraphicBufferProducer->getUniqueId(&uniqueId);
+            }
 
-        const int32_t dupFenceFd = fence->isValid() ? fence->dup() : -1;
-        // onQueue
-        {
-            struct GED_BRIDGE_IN_GPU_TIMESTAMP in = {
-                .pid = mPid,
-                .ullWnd = uniqueId,
-                .i32FrameID = static_cast<int32_t>(reinterpret_cast<intptr_t>(gbuf->handle)) & 0x3fffffff,
-                .fence_fd = dupFenceFd,
-                .isSF = mIsSurfaceFlinger ? 1 : 0,
-                .QedBuffer_length = static_cast<int>(output.numPendingBuffers),
-            };
-            struct GED_BRIDGE_OUT_GPU_TIMESTAMP out;
-            memset(&out, 0, sizeof(out));
-            GED_BRIDGE_PACKAGE package = {
-                .ui32FunctionID = GED_BRIDGE_IO_GPU_TIMESTAMP,
-                .i32Size = sizeof(GED_BRIDGE_PACKAGE),
-                .pvParamIn = &in,
-                .i32InBufferSize = sizeof(in),
-                .pvParamOut = &out,
-                .i32OutBufferSize = sizeof(out),
-            };
-            int ret = ioctl(ged_fd, GED_BRIDGE_IO_GPU_TIMESTAMP, &package);
-            ALOGV("GPU timestamp ioctl returned %d %d %d", ret, out.eError, in.i32FrameID);
+            const int32_t dupFenceFd = fence->isValid() ? fence->dup() : -1;
+            const int32_t frameId =
+                    static_cast<int32_t>(reinterpret_cast<intptr_t>(gbuf->handle)) & 0x3fffffff;
+            // onQueue
+            {
+                struct GED_BRIDGE_IN_GPU_TIMESTAMP in = {
+                    .pid = mPid,
+                    .ullWnd = uniqueId,
+                    .i32FrameID = frameId,
+                    .fence_fd = dupFenceFd,
+                    .QedBuffer_length = static_cast<int>(output.numPendingBuffers),
+                    .isSF = mIsSurfaceFlinger ? 1 : 0,
+                };
+                struct GED_BRIDGE_OUT_GPU_TIMESTAMP out = {};
+                GED_BRIDGE_PACKAGE package = {
+                    .ui32FunctionID = GED_BRIDGE_IO_GPU_TIMESTAMP,
+                    .i32Size = sizeof(GED_BRIDGE_PACKAGE),
+                    .pvParamIn = &in,
+                    .i32InBufferSize = sizeof(in),
+                    .pvParamOut = &out,
+                    .i32OutBufferSize = sizeof(out),
+                };
+                int ret = ioctl(currentGedFd, GED_BRIDGE_IO_GPU_TIMESTAMP, &package);
+                ALOGV("GPU timestamp ioctl returned %d %d %d", ret, out.eError, in.i32FrameID);
+            }
+            // acquire
+            {
+                struct GED_BRIDGE_IN_GPU_TIMESTAMP in = {
+                    .pid = mPid,
+                    .ullWnd = uniqueId,
+                    .i32FrameID = frameId,
+                    .fence_fd = dupFenceFd,
+                    .QedBuffer_length = -1,
+                    .isSF = mIsSurfaceFlinger ? 1 : 0,
+                };
+                struct GED_BRIDGE_OUT_GPU_TIMESTAMP out = {};
+                GED_BRIDGE_PACKAGE package = {
+                    .ui32FunctionID = GED_BRIDGE_IO_GPU_TIMESTAMP,
+                    .i32Size = sizeof(GED_BRIDGE_PACKAGE),
+                    .pvParamIn = &in,
+                    .i32InBufferSize = sizeof(in),
+                    .pvParamOut = &out,
+                    .i32OutBufferSize = sizeof(out),
+                };
+                int ret = ioctl(currentGedFd, GED_BRIDGE_IO_GPU_TIMESTAMP, &package);
+                ALOGV("GPU timestamp ioctl returned %d %d %d", ret, out.eError, in.i32FrameID);
+            }
+            if (dupFenceFd >= 0) {
+                close(dupFenceFd);
+            }
         }
-        // acquire
-        {
-            struct GED_BRIDGE_IN_GPU_TIMESTAMP in = {
-                .pid = mPid,
-                .isSF = mIsSurfaceFlinger ? 1 : 0,
-                .ullWnd = uniqueId,
-                .i32FrameID = static_cast<int32_t>(reinterpret_cast<intptr_t>(gbuf->handle)) & 0x3fffffff,
-                .fence_fd = dupFenceFd,
-                .QedBuffer_length = -1,
-            };
-            struct GED_BRIDGE_OUT_GPU_TIMESTAMP out;
-            memset(&out, 0, sizeof(out));
-            GED_BRIDGE_PACKAGE package = {
-                .ui32FunctionID = GED_BRIDGE_IO_GPU_TIMESTAMP,
-                .i32Size = sizeof(GED_BRIDGE_PACKAGE),
-                .pvParamIn = &in,
-                .i32InBufferSize = sizeof(in),
-                .pvParamOut = &in,
-                .i32OutBufferSize = sizeof(out),
-            };
-            int ret = ioctl(ged_fd, GED_BRIDGE_IO_GPU_TIMESTAMP, &package);
-            ALOGV("GPU timestamp ioctl returned %d %d %d", ret, out.eError, in.i32FrameID);
-        }
-        close(dupFenceFd);
     }
     #endif
 
@@ -2669,41 +2691,38 @@ int Surface::connect(int api, const sp<SurfaceListener>& listener, bool reportBu
     #ifdef ENABLE_MTK_GED_KPI
     // For MTK GED KPI, we need to grab the Surface owner's PID
     // and also know whether that owner is surfaceflinger
-    if (api == NATIVE_WINDOW_API_EGL && ged_fd >= 0) {
+    if (api == NATIVE_WINDOW_API_EGL && ged_fd.load(std::memory_order_acquire) >= 0 &&
+        doMtkGedKpi.load(std::memory_order_acquire) == 1) {
         IPCThreadState *ipc = IPCThreadState::selfOrNull();
         const sp<IBinder>& token = IInterface::asBinder(mGraphicBufferProducer);
-        mPid =  (token != NULL && NULL != token->localBinder())
+        mPid = (token != NULL && NULL != token->localBinder())
             ? getpid()
-            : (ipc != nullptr)?ipc->getCallingPid():-1;
+            : (ipc != nullptr) ? ipc->getCallingPid() : -1;
 
-        // We've got caller PID. Now checking whether it is surfaceflinger
-        char cmdline[128];
-        char path[128];
-        snprintf(path, sizeof(path)-1, "/proc/%d/cmdline", mPid);
-        int fd = open(path, O_RDONLY);
-        read(fd, cmdline, sizeof(cmdline)-1);
-        // Normally cmdline is already \0-separated, but well
-        for(unsigned i=0; i<sizeof(cmdline); i++)
-            if(cmdline[i] == '\n')
-                cmdline[i] = 0;
-        cmdline[sizeof(cmdline)-1] = 0;
-
-        close(fd);
-
-        // Truncate to last / (also called basename)
-        const char *c = strrchr(cmdline, '/');
-        if (c != nullptr) {
-            c = c+1;
-        } else {
-            c = cmdline;
+        mIsSurfaceFlinger = false;
+        if (mPid > 0) {
+            char cmdline[128] = {};
+            char path[64];
+            snprintf(path, sizeof(path), "/proc/%d/cmdline", mPid);
+            int fd = open(path, O_RDONLY);
+            if (fd >= 0) {
+                ssize_t n = read(fd, cmdline, sizeof(cmdline) - 1);
+                close(fd);
+                if (n > 0) {
+                    cmdline[n] = '\0';
+                    for (ssize_t i = 0; i < n; i++) {
+                        if (cmdline[i] == '\n') {
+                            cmdline[i] = '\0';
+                        }
+                    }
+                    // Truncate to last / (also called basename)
+                    const char *c = strrchr(cmdline, '/');
+                    c = (c != nullptr) ? (c + 1) : cmdline;
+                    mIsSurfaceFlinger = (strcmp(c, "surfaceflinger") == 0);
+                }
+            }
         }
-        if(strcmp(c, "surfaceflinger") == 0) {
-            ALOGE("is surfaceflinger = 1");
-            mIsSurfaceFlinger = true;
-        } else {
-            ALOGE("is surfaceflinger = 0");
-            mIsSurfaceFlinger = false;
-        }
+        ALOGE("is surfaceflinger = %d", mIsSurfaceFlinger ? 1 : 0);
     }
     #endif
 
