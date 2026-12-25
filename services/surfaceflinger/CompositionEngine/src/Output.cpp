@@ -931,9 +931,14 @@ void Output::updateCompositionState(const compositionengine::CompositionRefreshA
 
     mLayerRequestingBackgroundBlur = findLayerRequestingBackgroundComposition();
     bool forceClientComposition = mLayerRequestingBackgroundBlur != nullptr;
+    bool hasNonLauncherBackgroundBlur = false;
     auto* properties = getOverlaySupport();
 
     for (auto* layer : getOutputLayersOrderedByZ()) {
+        if (forceClientComposition && !hasNonLauncherBackgroundBlur &&
+            hasActiveBackgroundBlur(layer) && !isLauncherBlurLayer(layer)) {
+            hasNonLauncherBackgroundBlur = true;
+        }
         const ui::LayerStack outputLayerStack =
                 layer->getOutput().getState().layerFilter.layerStack;
         bool layerForceClientComposition =
@@ -957,6 +962,7 @@ void Output::updateCompositionState(const compositionengine::CompositionRefreshA
             forceClientComposition = false;
         }
     }
+    mHasNonLauncherBackgroundBlur = hasNonLauncherBackgroundBlur;
     commitPictureProfilesToCompositionState();
 }
 
@@ -1561,10 +1567,7 @@ std::optional<base::unique_fd> Output::composeSurfaces(
                                                    clientCompositionLayers)) {
             SFTRACE_NAME("ClientCompositionCacheHit");
             outputCompositionState.reusedClientComposition = true;
-            const bool keepExpensiveRendering =
-                    hasActiveBackgroundBlur(mLayerRequestingBackgroundBlur) &&
-                    !isLauncherBlurLayer(mLayerRequestingBackgroundBlur);
-            setExpensiveRenderingExpected(keepExpensiveRendering);
+            setExpensiveRenderingExpected(mHasNonLauncherBackgroundBlur);
             // b/239944175 pass the fence associated with the buffer.
             return base::unique_fd(std::move(fd));
         }
@@ -1577,9 +1580,7 @@ std::optional<base::unique_fd> Output::composeSurfaces(
     // battery. A color space conversion alone is cheap and would hold the boost through all GPU
     // composition.
     const bool expensiveRenderingExpected = mLayerRequestingBackgroundBlur != nullptr;
-    if (expensiveRenderingExpected) {
-        setExpensiveRenderingExpected(true);
-    }
+    setExpensiveRenderingExpected(expensiveRenderingExpected);
 
     std::vector<renderengine::LayerSettings> clientRenderEngineLayers;
     clientRenderEngineLayers.reserve(clientCompositionLayers.size());
