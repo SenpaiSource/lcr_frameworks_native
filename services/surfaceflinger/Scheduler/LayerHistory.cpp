@@ -395,7 +395,16 @@ void LayerHistory::partitionLayers(nsecs_t now) {
                 }
 
             if (layerUnsafe->getWindowType() == gui::WindowInfo::Type::STATUS_BAR) {
-                info->setLayerVote({LayerVoteType::NoVote, Fps()});
+                const bool keepVote = info->isAnimating(now) ||
+                        (frameRate.isVoteValidForMrr(isVrrDisplay) &&
+                         ((!frameRate.isNoVote() &&
+                           frameRate.vote.type != Layer::FrameRateCompatibility::Min &&
+                           frameRate.vote.rate.isValid()) ||
+                          frameRate.category == FrameRateCategory::HighHint ||
+                          frameRate.category == FrameRateCategory::High));
+                if (!keepVote) {
+                    info->setLayerVote({LayerVoteType::NoVote, Fps()});
+                }
             }
 
             it++;

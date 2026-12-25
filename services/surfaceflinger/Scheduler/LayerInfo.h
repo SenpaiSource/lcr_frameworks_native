@@ -226,6 +226,8 @@ public:
 
     bool isLayerActive(nsecs_t threshold) const;
 
+    bool isAnimating(nsecs_t now) const;
+
     bool isVrrDisplay() const;
 
     void onLayerInactive(nsecs_t now) {
@@ -322,7 +324,6 @@ private:
         bool isSmallDirty = false;
     };
     Frequent isFrequent(nsecs_t now) const;
-    bool isAnimating(nsecs_t now) const;
     bool hasEnoughDataForHeuristic() const;
     std::optional<Fps> calculateRefreshRateIfPossible(nsecs_t now);
     std::optional<nsecs_t> calculateAverageFrameTime() const;
