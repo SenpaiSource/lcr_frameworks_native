@@ -43,6 +43,9 @@
 #include <ftl/future.h>
 #include <ftl/optional.h>
 #include <scheduler/FrameTargeter.h>
+#ifdef MTK_IN_DISPLAY_FINGERPRINT
+#include <cstring>
+#endif
 #include <scheduler/Time.h>
 
 #include <com_android_graphics_libgui_flags.h>
@@ -1694,11 +1697,11 @@ std::vector<LayerFE::LayerSettings> Output::generateClientCompositionRequests(
         const Region clip(viewportRegion.intersect(layerState.visibleRegion));
         ALOGV("Layer: %s", layerFE.getDebugName());
 #ifdef MTK_IN_DISPLAY_FINGERPRINT
-    if (!layerFE.mDither.checked){
+    if (!layerFE.mDither.checked) {
         layerFE.mDither.enabled = false;
         ALOGV("Dither is off");
-        std::string layerName = layerFE.getDebugName();
-        if (layerName.find(DITHER_LAYER_NAME) != std::string::npos) {
+        const char* layerName = layerFE.getDebugName();
+        if (layerName != nullptr && std::strstr(layerName, DITHER_LAYER_NAME) != nullptr) {
             layerFE.mDither.enabled = true;
             ALOGV("Dither is on");
         }
